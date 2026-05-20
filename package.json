@@ -1,0 +1,21 @@
+{
+  "name": "subnote-monorepo",
+  "version": "1.0.0",
+  "description": "Subnote: Notion for Agents replica",
+  "private": true,
+  "scripts": {
+    "install:all": "npm install --legacy-peer-deps && npm install --legacy-peer-deps --prefix server && npm install --legacy-peer-deps --prefix cli && npm install --legacy-peer-deps --prefix web && npm install --legacy-peer-deps --prefix mcp",
+    "dev:server": "npm run dev --prefix server",
+    "dev:web": "npm run dev --prefix web",
+    "build:web": "npm run build --prefix web",
+    "build:server": "npm run build --prefix server",
+    "build:cli": "npm run build --prefix cli",
+    "build:mcp": "npm run build --prefix mcp",
+    "build:all": "npm run build:server && npm run build:cli && npm run build:web && npm run build:mcp",
+    "start": "npm run start --prefix server",
+    "dev": "npx concurrently \"npm run dev:server\" \"npm run dev:web\""
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2"
+  }
+}
