@@ -2,6 +2,7 @@
 node_modules/
 jspm_packages/
 web-pack-output/
+.wrangler/
 
 # Build outputs
 dist/

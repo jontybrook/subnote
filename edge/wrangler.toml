@@ -1,0 +1,16 @@
+name = "subnote-edge"
+main = "src/index.ts"
+compatibility_date = "2026-05-20"
+
+routes = [
+  { pattern = "note.subcode.dev", custom_domain = true }
+]
+
+[assets]
+directory = "../web/dist"
+binding = "ASSETS"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "subnote-db"
+database_id = "PLACEHOLDER_DATABASE_ID"
