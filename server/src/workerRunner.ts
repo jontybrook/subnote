@@ -19,7 +19,7 @@ export class WorkerRunner {
   }
 
   public async run(workerName: string, payload: Record<string, any> = {}): Promise<ExecutionResult> {
-    const worker = this.db.getWorker(workerName);
+    const worker = await this.db.getWorker(workerName);
     if (!worker) {
       throw new Error(`Worker with name "${workerName}" not found.`);
     }
@@ -36,7 +36,7 @@ export class WorkerRunner {
     fs.writeFileSync(tempFilePath, worker.code, 'utf-8');
 
     const startTime = Date.now();
-    this.db.logWorkerExecution(workerName, 'info', `Executing worker with payload: ${JSON.stringify(payload)}`);
+    await this.db.logWorkerExecution(workerName, 'info', `Executing worker with payload: ${JSON.stringify(payload)}`);
 
     return new Promise<ExecutionResult>((resolve) => {
       // Run as separate Node process with custom environment variables
@@ -45,7 +45,7 @@ export class WorkerRunner {
         SUBNOTE_PAYLOAD: JSON.stringify(payload),
       };
 
-      exec(`node "${tempFilePath}"`, { env, timeout: 10000 }, (error, stdout, stderr) => {
+      exec(`node "${tempFilePath}"`, { env, timeout: 10000 }, async (error, stdout, stderr) => {
         const executionTimeMs = Date.now() - startTime;
 
         // Clean up temporary file
@@ -62,14 +62,14 @@ export class WorkerRunner {
         const stderrStr = stderr.trim();
 
         if (stdoutStr) {
-          this.db.logWorkerExecution(workerName, 'info', `[stdout] ${stdoutStr}`);
+          await this.db.logWorkerExecution(workerName, 'info', `[stdout] ${stdoutStr}`);
         }
         if (stderrStr || error) {
           const errMsg = stderrStr || error?.message || 'Unknown execution error';
-          this.db.logWorkerExecution(workerName, 'error', `[stderr] ${errMsg}`);
+          await this.db.logWorkerExecution(workerName, 'error', `[stderr] ${errMsg}`);
         }
 
-        this.db.logWorkerExecution(
+        await this.db.logWorkerExecution(
           workerName,
           success ? 'info' : 'error',
           `Execution finished in ${executionTimeMs}ms. Status: ${success ? 'SUCCESS' : 'FAILED'}`

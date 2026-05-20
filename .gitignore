@@ -13,6 +13,10 @@ mcp/dist/
 
 # Local databases and temporary files
 server/subnote_db.json
+server/subnote.db
+*.db
+*.sqlite
+*.db-journal
 server/temp_workers/
 temp/
 tmp/

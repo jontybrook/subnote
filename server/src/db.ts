@@ -1,6 +1,6 @@
-import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
+import Database from 'better-sqlite3';
 
 export interface Page {
   id: string;
@@ -37,57 +37,84 @@ export interface Worker {
   updatedAt: string;
 }
 
-interface DBState {
-  pages: Page[];
-  databases: Database[];
-  workers: Worker[];
-}
-
-const DB_FILE_PATH = path.join(__dirname, '..', 'subnote_db.json');
+const DB_FILE_PATH = path.join(__dirname, '..', 'subnote.db');
 
 export class DatabaseManager {
-  private state: DBState = { pages: [], databases: [], workers: [] };
+  private db: Database.Database;
 
   constructor() {
-    this.load();
+    this.db = new Database(DB_FILE_PATH);
+    this.db.pragma('foreign_keys = ON');
+    this.initializeTables();
+    this.seedIfNeeded();
   }
 
-  private load(): void {
-    if (fs.existsSync(DB_FILE_PATH)) {
-      try {
-        const raw = fs.readFileSync(DB_FILE_PATH, 'utf-8');
-        this.state = JSON.parse(raw);
-        // Ensure all arrays exist
-        this.state.pages = this.state.pages || [];
-        this.state.databases = this.state.databases || [];
-        this.state.workers = this.state.workers || [];
-      } catch (err) {
-        console.error('Error loading database, resetting...', err);
-        this.seed();
-      }
-    } else {
+  private initializeTables(): void {
+    // 1. Pages Table
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS pages (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        content TEXT NOT NULL,
+        properties TEXT NOT NULL, -- JSON stringified properties
+        parentId TEXT,
+        isDatabase INTEGER NOT NULL DEFAULT 0,
+        databaseId TEXT,
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL
+      )
+    `);
+
+    // 2. Databases Table
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS databases (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        properties TEXT NOT NULL, -- JSON stringified column types
+        parentPageId TEXT,
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL
+      )
+    `);
+
+    // 3. Workers Table
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS workers (
+        name TEXT PRIMARY KEY,
+        code TEXT NOT NULL,
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL
+      )
+    `);
+
+    // 4. Worker Logs Table
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS worker_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        workerName TEXT NOT NULL,
+        timestamp TEXT NOT NULL,
+        level TEXT NOT NULL,
+        message TEXT NOT NULL,
+        FOREIGN KEY(workerName) REFERENCES workers(name) ON DELETE CASCADE
+      )
+    `);
+  }
+
+  private seedIfNeeded(): void {
+    const row = this.db.prepare('SELECT COUNT(*) as count FROM pages').get() as { count: number };
+    if (row.count === 0) {
+      console.log('Seeding initial Subnote database in SQLite...');
       this.seed();
     }
   }
 
-  private save(): void {
-    try {
-      fs.writeFileSync(DB_FILE_PATH, JSON.stringify(this.state, null, 2), 'utf-8');
-    } catch (err) {
-      console.error('Error saving database:', err);
-    }
-  }
-
   private seed(): void {
-    console.log('Seeding initial Subnote data...');
-
     const rootPageId = 'welcome-page';
     const taskDbId = 'task-database';
+    const now = new Date().toISOString();
 
-    const welcomePage: Page = {
-      id: rootPageId,
-      title: 'Welcome to Subnote 🚀',
-      content: `# Welcome to Subnote!
+    // Welcome Page content
+    const welcomePageContent = `# Welcome to Subnote!
 
 Subnote is **Notion for Agents**—a specialized knowledge base, document canvas, and tool execution environment designed specifically for AI agents and human developers.
 
@@ -101,66 +128,52 @@ Subnote is **Notion for Agents**—a specialized knowledge base, document canvas
 Agents can view pages as clean Markdown, modify structured data, and register their own scripts as "Workers" that can be run on-demand.
 
 ---
-*Created automatically on workspace initialization.*`,
-      properties: {},
-      parentId: null,
-      isDatabase: false,
-      databaseId: null,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    };
+*Created automatically on workspace initialization.*`;
 
-    const taskDb: Database = {
-      id: taskDbId,
-      title: 'Agent Tasks DB',
-      properties: {
-        'Task Name': { type: 'text' },
-        'Status': { type: 'select' },
-        'Priority': { type: 'number' },
-        'Completed': { type: 'checkbox' }
-      },
-      parentPageId: rootPageId,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    };
+    // 1. Insert Welcome Page
+    this.db.prepare(`
+      INSERT INTO pages (id, title, content, properties, parentId, isDatabase, databaseId, createdAt, updatedAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(rootPageId, 'Welcome to Subnote 🚀', welcomePageContent, '{}', null, 0, null, now, now);
 
-    const taskPage1: Page = {
-      id: 'task-1',
-      title: 'Implement API Routes',
-      content: 'Make sure all Notion-like endpoints are fully functional.',
-      properties: {
-        'Task Name': 'Implement API Routes',
-        'Status': 'In Progress',
-        'Priority': 1,
-        'Completed': false
-      },
-      parentId: welcomePage.id,
-      isDatabase: false,
-      databaseId: taskDbId,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    };
+    // 2. Insert Tasks Database
+    const dbPropertiesJson = JSON.stringify({
+      'Task Name': { type: 'text' },
+      'Status': { type: 'select' },
+      'Priority': { type: 'number' },
+      'Completed': { type: 'checkbox' }
+    });
+    this.db.prepare(`
+      INSERT INTO databases (id, title, properties, parentPageId, createdAt, updatedAt)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(taskDbId, 'Agent Tasks DB', dbPropertiesJson, rootPageId, now, now);
 
-    const taskPage2: Page = {
-      id: 'task-2',
-      title: 'Design Cyberpunk Dashboard UI',
-      content: 'Build a premium glassmorphic dark-mode web dashboard.',
-      properties: {
-        'Task Name': 'Design Cyberpunk Dashboard UI',
-        'Status': 'Completed',
-        'Priority': 2,
-        'Completed': true
-      },
-      parentId: welcomePage.id,
-      isDatabase: false,
-      databaseId: taskDbId,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    };
+    // 3. Insert Task 1 Row (as a child Page of the DB)
+    const task1Props = JSON.stringify({
+      'Task Name': 'Implement API Routes',
+      'Status': 'In Progress',
+      'Priority': 1,
+      'Completed': false
+    });
+    this.db.prepare(`
+      INSERT INTO pages (id, title, content, properties, parentId, isDatabase, databaseId, createdAt, updatedAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('task-1', 'Implement API Routes', 'Make sure all Notion-like endpoints are fully functional.', task1Props, rootPageId, 0, taskDbId, now, now);
 
-    const sampleWorker: Worker = {
-      name: 'summarizer',
-      code: `// Subnote Sample Worker script
+    // 4. Insert Task 2 Row
+    const task2Props = JSON.stringify({
+      'Task Name': 'Design Cyberpunk Dashboard UI',
+      'Status': 'Completed',
+      'Priority': 2,
+      'Completed': true
+    });
+    this.db.prepare(`
+      INSERT INTO pages (id, title, content, properties, parentId, isDatabase, databaseId, createdAt, updatedAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run('task-2', 'Design Cyberpunk Dashboard UI', 'Build a premium glassmorphic dark-mode web dashboard.', task2Props, rootPageId, 0, taskDbId, now, now);
+
+    // 5. Insert Sample Worker
+    const sampleWorkerCode = `// Subnote Sample Worker script
 // Takes input payload and outputs metadata or summary
 console.log("Starting Subnote summarizer worker...");
 const payload = process.env.SUBNOTE_PAYLOAD ? JSON.parse(process.env.SUBNOTE_PAYLOAD) : {};
@@ -169,147 +182,233 @@ console.log("Analyzing text length: " + text.length + " characters.");
 console.log("---");
 console.log("Summary: " + text.substring(0, 100) + (text.length > 100 ? "..." : ""));
 console.log("Word Count: " + text.split(/\\s+/).filter(Boolean).length);
-`,
-      logs: [
-        {
-          timestamp: new Date().toISOString(),
-          level: 'info',
-          message: 'Worker registered successfully.'
-        }
-      ],
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
+`;
+    this.db.prepare(`
+      INSERT INTO workers (name, code, createdAt, updatedAt)
+      VALUES (?, ?, ?, ?)
+    `).run('summarizer', sampleWorkerCode, now, now);
+
+    // 6. Insert Log for Worker
+    this.db.prepare(`
+      INSERT INTO worker_logs (workerName, timestamp, level, message)
+      VALUES (?, ?, ?, ?)
+    `).run('summarizer', now, 'info', 'Worker registered successfully.');
+  }
+
+  // Helper mapper to convert database row objects into cleanly typed Page interfaces
+  private mapRowToPage(row: any): Page {
+    return {
+      id: row.id,
+      title: row.title,
+      content: row.content,
+      properties: JSON.parse(row.properties),
+      parentId: row.parentId,
+      isDatabase: row.isDatabase === 1,
+      databaseId: row.databaseId,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt
     };
+  }
 
-    this.state = {
-      pages: [welcomePage, taskPage1, taskPage2],
-      databases: [taskDb],
-      workers: [sampleWorker]
+  // Helper mapper for databases
+  private mapRowToDatabase(row: any): Database {
+    return {
+      id: row.id,
+      title: row.title,
+      properties: JSON.parse(row.properties),
+      parentPageId: row.parentPageId,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt
     };
-
-    this.save();
   }
 
-  // --- Page CRUD ---
-  public getPages(): Page[] {
-    return this.state.pages;
+  // --- Page CRUD (Asynchronous) ---
+  public async getPages(): Promise<Page[]> {
+    const rows = this.db.prepare('SELECT * FROM pages ORDER BY createdAt ASC').all();
+    return rows.map(r => this.mapRowToPage(r));
   }
 
-  public getPage(id: string): Page | undefined {
-    return this.state.pages.find(p => p.id === id);
+  public async getPage(id: string): Promise<Page | undefined> {
+    const row = this.db.prepare('SELECT * FROM pages WHERE id = ?').get(id);
+    return row ? this.mapRowToPage(row) : undefined;
   }
 
-  public createPage(data: Partial<Page> & { title: string }): Page {
-    const page: Page = {
-      id: data.id || `page-${crypto.randomBytes(4).toString('hex')}`,
-      title: data.title,
-      content: data.content || '',
-      properties: data.properties || {},
-      parentId: data.parentId || null,
-      isDatabase: data.isDatabase || false,
-      databaseId: data.databaseId || null,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    };
-    this.state.pages.push(page);
-    this.save();
-    return page;
+  public async createPage(data: Partial<Page> & { title: string }): Promise<Page> {
+    const id = data.id || `page-${crypto.randomBytes(4).toString('hex')}`;
+    const now = new Date().toISOString();
+    const isDbVal = data.isDatabase ? 1 : 0;
+    const propsJson = JSON.stringify(data.properties || {});
+
+    this.db.prepare(`
+      INSERT INTO pages (id, title, content, properties, parentId, isDatabase, databaseId, createdAt, updatedAt)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      data.title,
+      data.content || '',
+      propsJson,
+      data.parentId || null,
+      isDbVal,
+      data.databaseId || null,
+      now,
+      now
+    );
+
+    const created = await this.getPage(id);
+    if (!created) throw new Error('Failed to create page');
+    return created;
   }
 
-  public updatePage(id: string, data: Partial<Page>): Page | undefined {
-    const page = this.getPage(id);
-    if (!page) return undefined;
+  public async updatePage(id: string, data: Partial<Page>): Promise<Page | undefined> {
+    const current = await this.getPage(id);
+    if (!current) return undefined;
 
-    Object.assign(page, {
-      ...data,
-      updatedAt: new Date().toISOString()
-    });
+    const title = data.title !== undefined ? data.title : current.title;
+    const content = data.content !== undefined ? data.content : current.content;
+    const parentId = data.parentId !== undefined ? data.parentId : current.parentId;
+    const databaseId = data.databaseId !== undefined ? data.databaseId : current.databaseId;
+    const now = new Date().toISOString();
 
-    // Also update core title if Task Name property changes in DB row
-    if (page.databaseId && data.properties && data.properties['Task Name'] !== undefined) {
-      page.title = String(data.properties['Task Name']);
+    let propsObj = current.properties;
+    if (data.properties !== undefined) {
+      propsObj = { ...current.properties, ...data.properties };
     }
 
-    this.save();
-    return page;
+    // Also update core title if Task Name property changes in DB row
+    let finalTitle = title;
+    if (current.databaseId && propsObj['Task Name'] !== undefined) {
+      finalTitle = String(propsObj['Task Name']);
+    }
+
+    const propsJson = JSON.stringify(propsObj);
+
+    this.db.prepare(`
+      UPDATE pages
+      SET title = ?, content = ?, properties = ?, parentId = ?, databaseId = ?, updatedAt = ?
+      WHERE id = ?
+    `).run(
+      finalTitle,
+      content,
+      propsJson,
+      parentId,
+      databaseId,
+      now,
+      id
+    );
+
+    return this.getPage(id);
   }
 
-  public deletePage(id: string): boolean {
-    const idx = this.state.pages.findIndex(p => p.id === id);
-    if (idx === -1) return false;
+  public async deletePage(id: string): Promise<boolean> {
+    const current = await this.getPage(id);
+    if (!current) return false;
 
-    // Delete children pages recursively or orphaned
-    const toDeleteIds = [id];
+    // Traverse recursively to find all sub-pages under parent
+    const toDeleteIds: string[] = [id];
     let checkIdx = 0;
+    
     while (checkIdx < toDeleteIds.length) {
       const currentId = toDeleteIds[checkIdx];
-      const children = this.state.pages.filter(p => p.parentId === currentId);
+      const children = this.db.prepare('SELECT id FROM pages WHERE parentId = ?').all(currentId) as { id: string }[];
       children.forEach(c => {
-        if (!toDeleteIds.includes(c.id)) toDeleteIds.push(c.id);
+        if (!toDeleteIds.includes(c.id)) {
+          toDeleteIds.push(c.id);
+        }
       });
       checkIdx++;
     }
 
-    this.state.pages = this.state.pages.filter(p => !toDeleteIds.includes(p.id));
-    this.save();
-    return true;
-  }
-
-  // --- Database CRUD ---
-  public getDatabases(): Database[] {
-    return this.state.databases;
-  }
-
-  public getDatabase(id: string): Database | undefined {
-    return this.state.databases.find(d => d.id === id);
-  }
-
-  public createDatabase(data: Partial<Database> & { title: string }): Database {
-    const db: Database = {
-      id: data.id || `db-${crypto.randomBytes(4).toString('hex')}`,
-      title: data.title,
-      properties: data.properties || { 'Name': { type: 'text' } },
-      parentPageId: data.parentPageId || null,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    };
-    this.state.databases.push(db);
-    this.save();
-    return db;
-  }
-
-  public updateDatabase(id: string, data: Partial<Database>): Database | undefined {
-    const db = this.getDatabase(id);
-    if (!db) return undefined;
-
-    Object.assign(db, {
-      ...data,
-      updatedAt: new Date().toISOString()
+    // Delete in a transaction for safety
+    const deleteTx = this.db.transaction((ids: string[]) => {
+      const stmt = this.db.prepare('DELETE FROM pages WHERE id = ?');
+      for (const deleteId of ids) {
+        stmt.run(deleteId);
+      }
     });
-    this.save();
-    return db;
-  }
 
-  public deleteDatabase(id: string): boolean {
-    const idx = this.state.databases.findIndex(d => d.id === id);
-    if (idx === -1) return false;
-
-    this.state.databases.splice(idx, 1);
-    // Remove database association from pages
-    this.state.pages = this.state.pages.filter(p => p.databaseId !== id);
-    this.save();
+    deleteTx(toDeleteIds);
     return true;
   }
 
-  public queryDatabase(id: string, filter: Record<string, any> = {}): Page[] {
-    const dbPages = this.state.pages.filter(p => p.databaseId === id);
-    if (Object.keys(filter).length === 0) return dbPages;
+  // --- Database CRUD (Asynchronous) ---
+  public async getDatabases(): Promise<Database[]> {
+    const rows = this.db.prepare('SELECT * FROM databases ORDER BY createdAt ASC').all();
+    return rows.map(r => this.mapRowToDatabase(r));
+  }
 
-    return dbPages.filter(p => {
+  public async getDatabase(id: string): Promise<Database | undefined> {
+    const row = this.db.prepare('SELECT * FROM databases WHERE id = ?').get(id);
+    return row ? this.mapRowToDatabase(row) : undefined;
+  }
+
+  public async createDatabase(data: Partial<Database> & { title: string }): Promise<Database> {
+    const id = data.id || `db-${crypto.randomBytes(4).toString('hex')}`;
+    const now = new Date().toISOString();
+    const propsJson = JSON.stringify(data.properties || { 'Name': { type: 'text' } });
+
+    this.db.prepare(`
+      INSERT INTO databases (id, title, properties, parentPageId, createdAt, updatedAt)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      data.title,
+      propsJson,
+      data.parentPageId || null,
+      now,
+      now
+    );
+
+    const created = await this.getDatabase(id);
+    if (!created) throw new Error('Failed to create database');
+    return created;
+  }
+
+  public async updateDatabase(id: string, data: Partial<Database>): Promise<Database | undefined> {
+    const current = await this.getDatabase(id);
+    if (!current) return undefined;
+
+    const title = data.title !== undefined ? data.title : current.title;
+    const parentPageId = data.parentPageId !== undefined ? data.parentPageId : current.parentPageId;
+    const propsJson = data.properties !== undefined ? JSON.stringify(data.properties) : JSON.stringify(current.properties);
+    const now = new Date().toISOString();
+
+    this.db.prepare(`
+      UPDATE databases
+      SET title = ?, properties = ?, parentPageId = ?, updatedAt = ?
+      WHERE id = ?
+    `).run(
+      title,
+      propsJson,
+      parentPageId,
+      now,
+      id
+    );
+
+    return this.getDatabase(id);
+  }
+
+  public async deleteDatabase(id: string): Promise<boolean> {
+    const current = await this.getDatabase(id);
+    if (!current) return false;
+
+    // Delete database schema record
+    this.db.prepare('DELETE FROM databases WHERE id = ?').run(id);
+
+    // Disassociate rows (delete pages that are records in this database)
+    this.db.prepare('DELETE FROM pages WHERE databaseId = ?').run(id);
+
+    return true;
+  }
+
+  public async queryDatabase(id: string, filter: Record<string, any> = {}): Promise<Page[]> {
+    const dbPages = await this.getPages();
+    const rows = dbPages.filter(p => p.databaseId === id);
+    if (Object.keys(filter).length === 0) return rows;
+
+    return rows.filter(p => {
       for (const [key, value] of Object.entries(filter)) {
         const propVal = p.properties[key];
         if (typeof value === 'object' && value !== null) {
-          // support basic query operations like equals, contains
           if (value.equals !== undefined && propVal !== value.equals) return false;
           if (value.contains !== undefined && (!propVal || !String(propVal).toLowerCase().includes(String(value.contains).toLowerCase()))) return false;
         } else {
@@ -320,64 +419,104 @@ console.log("Word Count: " + text.split(/\\s+/).filter(Boolean).length);
     });
   }
 
-  // --- Worker CRUD ---
-  public getWorkers(): Worker[] {
-    return this.state.workers;
-  }
-
-  public getWorker(name: string): Worker | undefined {
-    return this.state.workers.find(w => w.name === name);
-  }
-
-  public deployWorker(name: string, code: string): Worker {
-    let worker = this.getWorker(name);
-    if (worker) {
-      worker.code = code;
-      worker.updatedAt = new Date().toISOString();
-      worker.logs.push({
-        timestamp: new Date().toISOString(),
-        level: 'info',
-        message: 'Worker updated/re-deployed.'
+  // --- Worker CRUD (Asynchronous) ---
+  public async getWorkers(): Promise<Worker[]> {
+    const rows = this.db.prepare('SELECT * FROM workers ORDER BY name ASC').all() as any[];
+    const workers: Worker[] = [];
+    
+    for (const r of rows) {
+      const logs = this.db.prepare('SELECT timestamp, level, message FROM worker_logs WHERE workerName = ? ORDER BY id ASC').all(r.name) as WorkerLog[];
+      workers.push({
+        name: r.name,
+        code: r.code,
+        logs,
+        createdAt: r.createdAt,
+        updatedAt: r.updatedAt
       });
-    } else {
-      worker = {
-        name,
-        code,
-        logs: [{
-          timestamp: new Date().toISOString(),
-          level: 'info',
-          message: 'Worker registered successfully.'
-        }],
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString()
-      };
-      this.state.workers.push(worker);
     }
-    this.save();
+    
+    return workers;
+  }
+
+  public async getWorker(name: string): Promise<Worker | undefined> {
+    const row = this.db.prepare('SELECT * FROM workers WHERE name = ?').get(name) as any;
+    if (!row) return undefined;
+
+    const logs = this.db.prepare('SELECT timestamp, level, message FROM worker_logs WHERE workerName = ? ORDER BY id ASC').all(name) as WorkerLog[];
+    
+    return {
+      name: row.name,
+      code: row.code,
+      logs,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt
+    };
+  }
+
+  public async deployWorker(name: string, code: string): Promise<Worker> {
+    const now = new Date().toISOString();
+    const current = await this.getWorker(name);
+
+    if (current) {
+      this.db.prepare(`
+        UPDATE workers
+        SET code = ?, updatedAt = ?
+        WHERE name = ?
+      `).run(code, now, name);
+
+      this.db.prepare(`
+        INSERT INTO worker_logs (workerName, timestamp, level, message)
+        VALUES (?, ?, ?, ?)
+      `).run(name, now, 'info', 'Worker updated/re-deployed.');
+    } else {
+      this.db.prepare(`
+        INSERT INTO workers (name, code, createdAt, updatedAt)
+        VALUES (?, ?, ?, ?)
+      `).run(name, code, now, now);
+
+      this.db.prepare(`
+        INSERT INTO worker_logs (workerName, timestamp, level, message)
+        VALUES (?, ?, ?, ?)
+      `).run(name, now, 'info', 'Worker registered successfully.');
+    }
+
+    const worker = await this.getWorker(name);
+    if (!worker) throw new Error('Failed to deploy worker');
     return worker;
   }
 
-  public logWorkerExecution(name: string, level: 'info' | 'error', message: string): void {
-    const worker = this.getWorker(name);
-    if (worker) {
-      worker.logs.push({
-        timestamp: new Date().toISOString(),
-        level,
-        message
-      });
-      // Cap logs at 100 entries
-      if (worker.logs.length > 100) {
-        worker.logs.shift();
-      }
-      this.save();
+  public async logWorkerExecution(name: string, level: 'info' | 'error', message: string): Promise<void> {
+    const now = new Date().toISOString();
+    
+    // Insert execution log
+    this.db.prepare(`
+      INSERT INTO worker_logs (workerName, timestamp, level, message)
+      VALUES (?, ?, ?, ?)
+    `).run(name, now, level, message);
+
+    // Keep logs size capped at 100 entries to prevent database bloat
+    const logsCountRow = this.db.prepare('SELECT COUNT(*) as count FROM worker_logs WHERE workerName = ?').get(name) as { count: number };
+    if (logsCountRow.count > 100) {
+      // Find the minimum ID for logs of this worker and delete it
+      const excess = logsCountRow.count - 100;
+      this.db.prepare(`
+        DELETE FROM worker_logs
+        WHERE id IN (
+          SELECT id FROM worker_logs
+          WHERE workerName = ?
+          ORDER BY id ASC
+          LIMIT ?
+        )
+      `).run(name, excess);
     }
   }
 
-  public deleteWorker(name: string): boolean {
-    const idx = this.state.workers.findIndex(w => w.name === name);
-    if (idx === -1) return false;
-    this.state.workers.splice(idx, 1);
-    this.save();
+  public async deleteWorker(name: string): Promise<boolean> {
+    const current = await this.getWorker(name);
+    if (!current) return false;
+
+    // Delete worker record (cascade deletes the logs automatically due to foreign key setup)
+    this.db.prepare('DELETE FROM workers WHERE name = ?').run(name);
     return true;
   }
 }

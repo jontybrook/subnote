@@ -30,105 +30,161 @@ export function createRouter(db: DatabaseManager, runner: WorkerRunner): Router 
   });
 
   // --- Pages Routes ---
-  router.get('/pages', (req: Request, res: Response) => {
-    res.json({ results: db.getPages() });
+  router.get('/pages', async (req: Request, res: Response) => {
+    try {
+      res.json({ results: await db.getPages() });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
   });
 
-  router.get('/pages/:id', (req: Request, res: Response) => {
-    const page = db.getPage(req.params.id);
-    if (!page) {
-      return res.status(404).json({ error: `Page with ID ${req.params.id} not found` });
+  router.get('/pages/:id', async (req: Request, res: Response) => {
+    try {
+      const page = await db.getPage(req.params.id);
+      if (!page) {
+        return res.status(404).json({ error: `Page with ID ${req.params.id} not found` });
+      }
+      res.json(page);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
     }
-    res.json(page);
   });
 
-  router.post('/pages', (req: Request, res: Response) => {
-    const { title, content, properties, parentId, isDatabase, databaseId } = req.body;
-    if (!title) {
-      return res.status(400).json({ error: 'Title is required to create a page' });
+  router.post('/pages', async (req: Request, res: Response) => {
+    try {
+      const { title, content, properties, parentId, isDatabase, databaseId } = req.body;
+      if (!title) {
+        return res.status(400).json({ error: 'Title is required to create a page' });
+      }
+      const page = await db.createPage({ title, content, properties, parentId, isDatabase, databaseId });
+      res.status(210).json(page);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
     }
-    const page = db.createPage({ title, content, properties, parentId, isDatabase, databaseId });
-    res.status(210).json(page);
   });
 
-  router.patch('/pages/:id', (req: Request, res: Response) => {
-    const updated = db.updatePage(req.params.id, req.body);
-    if (!updated) {
-      return res.status(404).json({ error: `Page with ID ${req.params.id} not found` });
+  router.patch('/pages/:id', async (req: Request, res: Response) => {
+    try {
+      const updated = await db.updatePage(req.params.id, req.body);
+      if (!updated) {
+        return res.status(404).json({ error: `Page with ID ${req.params.id} not found` });
+      }
+      res.json(updated);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
     }
-    res.json(updated);
   });
 
-  router.delete('/pages/:id', (req: Request, res: Response) => {
-    const deleted = db.deletePage(req.params.id);
-    if (!deleted) {
-      return res.status(404).json({ error: `Page with ID ${req.params.id} not found` });
+  router.delete('/pages/:id', async (req: Request, res: Response) => {
+    try {
+      const deleted = await db.deletePage(req.params.id);
+      if (!deleted) {
+        return res.status(404).json({ error: `Page with ID ${req.params.id} not found` });
+      }
+      res.json({ success: true, message: `Page ${req.params.id} deleted` });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
     }
-    res.json({ success: true, message: `Page ${req.params.id} deleted` });
   });
 
   // --- Databases Routes ---
-  router.get('/databases', (req: Request, res: Response) => {
-    res.json({ results: db.getDatabases() });
-  });
-
-  router.get('/databases/:id', (req: Request, res: Response) => {
-    const database = db.getDatabase(req.params.id);
-    if (!database) {
-      return res.status(404).json({ error: `Database with ID ${req.params.id} not found` });
+  router.get('/databases', async (req: Request, res: Response) => {
+    try {
+      res.json({ results: await db.getDatabases() });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
     }
-    res.json(database);
   });
 
-  router.post('/databases', (req: Request, res: Response) => {
-    const { title, properties, parentPageId } = req.body;
-    if (!title) {
-      return res.status(400).json({ error: 'Title is required to create a database' });
+  router.get('/databases/:id', async (req: Request, res: Response) => {
+    try {
+      const database = await db.getDatabase(req.params.id);
+      if (!database) {
+        return res.status(404).json({ error: `Database with ID ${req.params.id} not found` });
+      }
+      res.json(database);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
     }
-    const database = db.createDatabase({ title, properties, parentPageId });
-    res.status(210).json(database);
   });
 
-  router.post('/databases/:id/query', (req: Request, res: Response) => {
-    const { filter } = req.body;
-    const results = db.queryDatabase(req.params.id, filter);
-    res.json({ results });
+  router.post('/databases', async (req: Request, res: Response) => {
+    try {
+      const { title, properties, parentPageId } = req.body;
+      if (!title) {
+        return res.status(400).json({ error: 'Title is required to create a database' });
+      }
+      const database = await db.createDatabase({ title, properties, parentPageId });
+      res.status(210).json(database);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+  router.post('/databases/:id/query', async (req: Request, res: Response) => {
+    try {
+      const { filter } = req.body;
+      const results = await db.queryDatabase(req.params.id, filter);
+      res.json({ results });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
   });
 
   // Support GET /databases/:id/query for simple listings
-  router.get('/databases/:id/query', (req: Request, res: Response) => {
-    const results = db.queryDatabase(req.params.id, {});
-    res.json({ results });
+  router.get('/databases/:id/query', async (req: Request, res: Response) => {
+    try {
+      const results = await db.queryDatabase(req.params.id, {});
+      res.json({ results });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
   });
 
-  router.delete('/databases/:id', (req: Request, res: Response) => {
-    const deleted = db.deleteDatabase(req.params.id);
-    if (!deleted) {
-      return res.status(404).json({ error: `Database with ID ${req.params.id} not found` });
+  router.delete('/databases/:id', async (req: Request, res: Response) => {
+    try {
+      const deleted = await db.deleteDatabase(req.params.id);
+      if (!deleted) {
+        return res.status(404).json({ error: `Database with ID ${req.params.id} not found` });
+      }
+      res.json({ success: true, message: `Database ${req.params.id} deleted` });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
     }
-    res.json({ success: true, message: `Database ${req.params.id} deleted` });
   });
 
   // --- Workers Routes ---
-  router.get('/workers', (req: Request, res: Response) => {
-    res.json({ results: db.getWorkers() });
+  router.get('/workers', async (req: Request, res: Response) => {
+    try {
+      res.json({ results: await db.getWorkers() });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
   });
 
-  router.post('/workers', (req: Request, res: Response) => {
-    const { name, code } = req.body;
-    if (!name || !code) {
-      return res.status(400).json({ error: 'Name and code are required to deploy a worker' });
+  router.post('/workers', async (req: Request, res: Response) => {
+    try {
+      const { name, code } = req.body;
+      if (!name || !code) {
+        return res.status(400).json({ error: 'Name and code are required to deploy a worker' });
+      }
+      const worker = await db.deployWorker(name, code);
+      res.json(worker);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
     }
-    const worker = db.deployWorker(name, code);
-    res.json(worker);
   });
 
-  router.get('/workers/:name', (req: Request, res: Response) => {
-    const worker = db.getWorker(req.params.name);
-    if (!worker) {
-      return res.status(404).json({ error: `Worker with name ${req.params.name} not found` });
+  router.get('/workers/:name', async (req: Request, res: Response) => {
+    try {
+      const worker = await db.getWorker(req.params.name);
+      if (!worker) {
+        return res.status(404).json({ error: `Worker with name ${req.params.name} not found` });
+      }
+      res.json(worker);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
     }
-    res.json(worker);
   });
 
   router.post('/workers/:name/run', async (req: Request, res: Response) => {
@@ -140,12 +196,16 @@ export function createRouter(db: DatabaseManager, runner: WorkerRunner): Router 
     }
   });
 
-  router.delete('/workers/:name', (req: Request, res: Response) => {
-    const deleted = db.deleteWorker(req.params.name);
-    if (!deleted) {
-      return res.status(404).json({ error: `Worker with name ${req.params.name} not found` });
+  router.delete('/workers/:name', async (req: Request, res: Response) => {
+    try {
+      const deleted = await db.deleteWorker(req.params.name);
+      if (!deleted) {
+        return res.status(404).json({ error: `Worker with name ${req.params.name} not found` });
+      }
+      res.json({ success: true, message: `Worker ${req.params.name} deleted` });
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
     }
-    res.json({ success: true, message: `Worker ${req.params.name} deleted` });
   });
 
   // --- Users Route (Mock) ---
