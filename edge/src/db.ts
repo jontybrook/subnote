@@ -88,7 +88,7 @@ Agents can view pages as clean Markdown, modify structured data, and register th
     });
 
     const task2Props = JSON.stringify({
-      'Task Name': 'Design Cyberpunk Dashboard UI',
+      'Task Name': 'Design Minimalist Dashboard UI',
       'Status': 'Completed',
       'Priority': 2,
       'Completed': true
@@ -99,7 +99,9 @@ Agents can view pages as clean Markdown, modify structured data, and register th
 console.log("Starting Subnote summarizer worker...");
 const payload = process.env.SUBNOTE_PAYLOAD ? JSON.parse(process.env.SUBNOTE_PAYLOAD) : {};
 const text = payload.text || "No text provided.";
+console.log("Analyzing text length: " + text.length + " characters.");
 console.log("---");
+console.log("Summary: " + text.substring(0, 100) + (text.length > 100 ? "..." : ""));
 console.log("Word Count: " + text.split(/\\s+/).filter(Boolean).length);
 `;
 
@@ -123,7 +125,7 @@ console.log("Word Count: " + text.split(/\\s+/).filter(Boolean).length);
       this.db.prepare(`
         INSERT INTO pages (id, title, content, properties, parentId, isDatabase, databaseId, createdAt, updatedAt)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `).bind('task-2', 'Design Cyberpunk Dashboard UI', 'Build a premium glassmorphic dark-mode web dashboard.', task2Props, rootPageId, 0, taskDbId, now, now),
+      `).bind('task-2', 'Design Minimalist Dashboard UI', 'Build a clean, flat dark-mode web dashboard.', task2Props, rootPageId, 0, taskDbId, now, now),
 
       this.db.prepare(`
         INSERT INTO workers (name, code, createdAt, updatedAt)

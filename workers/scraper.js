@@ -67,7 +67,8 @@ async function run() {
 
     // 3. Create a new Page in Subnote via the API
     console.log("Submitting scraped page to Subnote backend...");
-    const saveRes = await fetch("http://localhost:4000/api/v1/pages", {
+    const apiBase = process.env.SUBNOTE_API_URL || "http://localhost:4000/api/v1";
+    const saveRes = await fetch(`${apiBase}/pages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -92,4 +93,4 @@ async function run() {
   }
 }
 
-run();
+await run();

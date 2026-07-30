@@ -162,7 +162,7 @@ Agents can view pages as clean Markdown, modify structured data, and register th
 
     // 4. Insert Task 2 Row
     const task2Props = JSON.stringify({
-      'Task Name': 'Design Cyberpunk Dashboard UI',
+      'Task Name': 'Design Minimalist Dashboard UI',
       'Status': 'Completed',
       'Priority': 2,
       'Completed': true
@@ -170,7 +170,7 @@ Agents can view pages as clean Markdown, modify structured data, and register th
     this.db.prepare(`
       INSERT INTO pages (id, title, content, properties, parentId, isDatabase, databaseId, createdAt, updatedAt)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run('task-2', 'Design Cyberpunk Dashboard UI', 'Build a premium glassmorphic dark-mode web dashboard.', task2Props, rootPageId, 0, taskDbId, now, now);
+    `).run('task-2', 'Design Minimalist Dashboard UI', 'Build a clean, flat dark-mode web dashboard.', task2Props, rootPageId, 0, taskDbId, now, now);
 
     // 5. Insert Sample Worker
     const sampleWorkerCode = `// Subnote Sample Worker script

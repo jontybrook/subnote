@@ -57,7 +57,7 @@ export function createRouter(db: DatabaseManager, runner: WorkerRunner): Router 
         return res.status(400).json({ error: 'Title is required to create a page' });
       }
       const page = await db.createPage({ title, content, properties, parentId, isDatabase, databaseId });
-      res.status(210).json(page);
+      res.status(201).json(page);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }
@@ -115,7 +115,7 @@ export function createRouter(db: DatabaseManager, runner: WorkerRunner): Router 
         return res.status(400).json({ error: 'Title is required to create a database' });
       }
       const database = await db.createDatabase({ title, properties, parentPageId });
-      res.status(210).json(database);
+      res.status(201).json(database);
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

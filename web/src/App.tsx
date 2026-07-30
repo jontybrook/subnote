@@ -1,19 +1,20 @@
 import { useState, useEffect, useRef } from 'react';
 import NovelEditor from './components/NovelEditor';
 
-import { 
-  FileText, 
-  Database as DbIcon, 
-  Cpu, 
-  Plus, 
-  Trash2, 
-  Save, 
-  Play, 
-  Terminal, 
-  CheckSquare, 
+import {
+  FileText,
+  Database as DbIcon,
+  Cpu,
+  Plus,
+  Trash2,
+  Save,
+  Play,
+  Terminal,
+  CheckSquare,
   Square,
   FileCode,
-  Sparkles
+  RefreshCw,
+  Check
 } from 'lucide-react';
 
 const API_BASE = '/api';
@@ -54,10 +55,35 @@ export default function App() {
   ]);
   const consoleBottomRef = useRef<HTMLDivElement>(null);
 
-  // Initial Fetch
-  useEffect(() => {
-    fetchData();
-  }, []);
+  // UI States
+  const [creating, setCreating] = useState<'page' | 'db' | 'worker' | null>(null);
+  const [createName, setCreateName] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
+  const [payloadError, setPayloadError] = useState(false);
+  const confirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const armDelete = (key: string, action: () => void) => {
+    if (confirmDelete === key) {
+      if (confirmTimer.current) clearTimeout(confirmTimer.current);
+      setConfirmDelete(null);
+      action();
+    } else {
+      setConfirmDelete(key);
+      if (confirmTimer.current) clearTimeout(confirmTimer.current);
+      confirmTimer.current = setTimeout(() => setConfirmDelete(null), 3000);
+    }
+  };
+
+  // --- CONSOLE HANDLER ---
+  const addConsoleLog = (text: string) => {
+    setConsoleLogs(prev => [...prev, text]);
+    setTimeout(() => {
+      if (consoleBottomRef.current) {
+        consoleBottomRef.current.scrollIntoView({ behavior: 'smooth' });
+      }
+    }, 100);
+  };
 
   const fetchData = async () => {
     try {
@@ -76,6 +102,11 @@ export default function App() {
       console.error('Failed to load Subnote workspace data:', err);
     }
   };
+
+  // Initial Fetch
+  useEffect(() => {
+    fetchData();
+  }, []);
 
   // Select page or DB
   const selectPage = async (id: string) => {
@@ -137,6 +168,8 @@ export default function App() {
 
   // --- MUTATIONS ---
   const handleSavePage = async () => {
+    if (saveState === 'saving') return;
+    setSaveState('saving');
     try {
       const res = await fetch(`${API_BASE}/v1/pages/${activeId}`, {
         method: 'PATCH',
@@ -148,17 +181,32 @@ export default function App() {
         })
       });
       if (res.ok) {
-        // Refresh
         await fetchData();
         addConsoleLog(`[success] Page "${pageTitle}" updated successfully!`);
+        setSaveState('saved');
+        setTimeout(() => setSaveState('idle'), 2000);
+      } else {
+        setSaveState('idle');
       }
     } catch (err) {
       console.error('Save page failed:', err);
+      setSaveState('idle');
     }
   };
 
-  const handleCreatePage = async (isDb = false) => {
-    const title = prompt(isDb ? 'Enter Database Title:' : 'Enter Page Title:');
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === 's') {
+        e.preventDefault();
+        if (activeView === 'page' && activeId) handleSavePage();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
+
+  const handleCreatePage = async (isDb = false, titleOverride?: string) => {
+    const title = titleOverride;
     if (!title) return;
 
     try {
@@ -199,8 +247,24 @@ export default function App() {
     }
   };
 
+  const submitCreate = async () => {
+    const name = createName.trim();
+    if (!name || !creating) {
+      setCreating(null);
+      setCreateName('');
+      return;
+    }
+    const kind = creating;
+    setCreating(null);
+    setCreateName('');
+    if (kind === 'worker') {
+      await createWorkerWithName(name);
+    } else {
+      await handleCreatePage(kind === 'db', name);
+    }
+  };
+
   const handleDeletePage = async (id: string, isDb = false) => {
-    if (!confirm('Are you sure you want to delete this?')) return;
     try {
       const res = await fetch(`${API_BASE}/v1/${isDb ? 'databases' : 'pages'}/${id}`, {
         method: 'DELETE'
@@ -287,8 +351,10 @@ export default function App() {
       let payloadObj = {};
       try {
         payloadObj = JSON.parse(workerPayload);
+        setPayloadError(false);
       } catch {
-        alert('Invalid JSON in payload input.');
+        setPayloadError(true);
+        addConsoleLog('[error] Invalid JSON in worker payload input.');
         return;
       }
 
@@ -312,9 +378,7 @@ export default function App() {
     }
   };
 
-  const handleCreateWorker = async () => {
-    const name = prompt('Enter New Worker Name:');
-    if (!name) return;
+  const createWorkerWithName = async (name: string) => {
     try {
       const res = await fetch(`${API_BASE}/v1/workers`, {
         method: 'POST',
@@ -335,7 +399,6 @@ export default function App() {
   };
 
   const handleDeleteWorker = async (name: string) => {
-    if (!confirm(`Are you sure you want to delete worker ${name}?`)) return;
     try {
       const res = await fetch(`${API_BASE}/v1/workers/${name}`, {
         method: 'DELETE'
@@ -348,16 +411,6 @@ export default function App() {
     } catch (err) {
       console.error('Delete worker failed:', err);
     }
-  };
-
-  // --- CONSOLE HANDLER ---
-  const addConsoleLog = (text: string) => {
-    setConsoleLogs(prev => [...prev, text]);
-    setTimeout(() => {
-      if (consoleBottomRef.current) {
-        consoleBottomRef.current.scrollIntoView({ behavior: 'smooth' });
-      }
-    }, 100);
   };
 
   const handleConsoleSubmit = async (e: React.FormEvent) => {
@@ -421,7 +474,7 @@ Available endpoints:
     if (cmd === 'page') {
       const sub = parts[2];
       if (sub === 'ls') {
-        const listStr = pages.map(p => `${p.id.padEnd(20)} ${p.isDatabase ? '🗂️' : '📄'} ${p.title}`).join('\n');
+        const listStr = pages.map(p => `${p.id.padEnd(20)} ${p.isDatabase ? '[db]' : '[page]'} ${p.title}`).join('\n');
         addConsoleLog(`Subnote Pages:\n${listStr}`);
         return;
       }
@@ -446,7 +499,7 @@ Available endpoints:
     if (cmd === 'db') {
       const sub = parts[2];
       if (sub === 'ls') {
-        const listStr = databases.map(d => `${d.id.padEnd(20)} 🗂️ ${d.title}`).join('\n');
+        const listStr = databases.map(d => `${d.id.padEnd(20)} [db] ${d.title}`).join('\n');
         addConsoleLog(`Subnote Databases:\n${listStr}`);
         return;
       }
@@ -485,7 +538,7 @@ Available endpoints:
     if (cmd === 'workers') {
       const sub = parts[2];
       if (sub === 'list' || sub === 'ls') {
-        const listStr = workers.map(w => `🤖 ${w.name}`).join('\n');
+        const listStr = workers.map(w => `[worker] ${w.name}`).join('\n');
         addConsoleLog(`Registered Workers:\n${listStr}`);
         return;
       }
@@ -523,7 +576,7 @@ Available endpoints:
         <div className="sidebar-header">
           <div className="logo-icon">S</div>
           <span className="logo-text">Subnote</span>
-          <span style={{ fontSize: '9px', background: 'rgba(0,240,255,0.15)', color: '#00f0ff', padding: '2px 6px', borderRadius: '4px', textTransform: 'uppercase', fontWeight: 'bold' }}>Agentic</span>
+          <span className="agentic-badge">Agentic</span>
         </div>
 
         <div className="sidebar-nav">
@@ -531,11 +584,30 @@ Available endpoints:
           <div className="nav-section">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
               <span className="section-title">Pages</span>
-              <Plus className="add-btn" size={14} onClick={() => handleCreatePage(false)} />
+              <Plus className="add-btn" size={14} onClick={() => { setCreating('page'); setCreateName(''); }} />
             </div>
+            {creating === 'page' && (
+              <div className="inline-create">
+                <input
+                  autoFocus
+                  className="inline-create-input"
+                  placeholder="Page title..."
+                  value={createName}
+                  onChange={(e) => setCreateName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') submitCreate();
+                    if (e.key === 'Escape') { setCreating(null); setCreateName(''); }
+                  }}
+                  onBlur={submitCreate}
+                />
+              </div>
+            )}
+            {pages.filter(p => !p.databaseId).length === 0 && creating !== 'page' && (
+              <div className="nav-empty">No pages yet</div>
+            )}
             {pages.filter(p => !p.databaseId).map(p => (
-              <div 
-                key={p.id} 
+              <div
+                key={p.id}
                 className={`nav-item ${activeView === 'page' && activeId === p.id ? 'active' : ''}`}
                 onClick={() => selectPage(p.id)}
               >
@@ -543,11 +615,19 @@ Available endpoints:
                   <FileText size={14} />
                   <span>{p.title}</span>
                 </div>
-                <Trash2 
-                  size={12} 
-                  className="add-btn" 
-                  onClick={(e) => { e.stopPropagation(); handleDeletePage(p.id, false); }} 
-                />
+                {confirmDelete === `page:${p.id}` ? (
+                  <Check
+                    size={12}
+                    className="add-btn confirm-delete"
+                    onClick={(e) => { e.stopPropagation(); armDelete(`page:${p.id}`, () => handleDeletePage(p.id, false)); }}
+                  />
+                ) : (
+                  <Trash2
+                    size={12}
+                    className="add-btn"
+                    onClick={(e) => { e.stopPropagation(); armDelete(`page:${p.id}`, () => handleDeletePage(p.id, false)); }}
+                  />
+                )}
               </div>
             ))}
           </div>
@@ -556,11 +636,30 @@ Available endpoints:
           <div className="nav-section">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
               <span className="section-title">Databases</span>
-              <Plus className="add-btn" size={14} onClick={() => handleCreatePage(true)} />
+              <Plus className="add-btn" size={14} onClick={() => { setCreating('db'); setCreateName(''); }} />
             </div>
+            {creating === 'db' && (
+              <div className="inline-create">
+                <input
+                  autoFocus
+                  className="inline-create-input"
+                  placeholder="Database title..."
+                  value={createName}
+                  onChange={(e) => setCreateName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') submitCreate();
+                    if (e.key === 'Escape') { setCreating(null); setCreateName(''); }
+                  }}
+                  onBlur={submitCreate}
+                />
+              </div>
+            )}
+            {databases.length === 0 && creating !== 'db' && (
+              <div className="nav-empty">No databases yet</div>
+            )}
             {databases.map(db => (
-              <div 
-                key={db.id} 
+              <div
+                key={db.id}
                 className={`nav-item ${activeView === 'db' && activeId === db.id ? 'active' : ''}`}
                 onClick={() => selectDb(db.id)}
               >
@@ -568,11 +667,19 @@ Available endpoints:
                   <DbIcon size={14} />
                   <span>{db.title}</span>
                 </div>
-                <Trash2 
-                  size={12} 
-                  className="add-btn" 
-                  onClick={(e) => { e.stopPropagation(); handleDeletePage(db.id, true); }} 
-                />
+                {confirmDelete === `db:${db.id}` ? (
+                  <Check
+                    size={12}
+                    className="add-btn confirm-delete"
+                    onClick={(e) => { e.stopPropagation(); armDelete(`db:${db.id}`, () => handleDeletePage(db.id, true)); }}
+                  />
+                ) : (
+                  <Trash2
+                    size={12}
+                    className="add-btn"
+                    onClick={(e) => { e.stopPropagation(); armDelete(`db:${db.id}`, () => handleDeletePage(db.id, true)); }}
+                  />
+                )}
               </div>
             ))}
           </div>
@@ -581,11 +688,30 @@ Available endpoints:
           <div className="nav-section">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
               <span className="section-title">Workers</span>
-              <Plus className="add-btn" size={14} onClick={handleCreateWorker} />
+              <Plus className="add-btn" size={14} onClick={() => { setCreating('worker'); setCreateName(''); }} />
             </div>
+            {creating === 'worker' && (
+              <div className="inline-create">
+                <input
+                  autoFocus
+                  className="inline-create-input"
+                  placeholder="Worker name..."
+                  value={createName}
+                  onChange={(e) => setCreateName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') submitCreate();
+                    if (e.key === 'Escape') { setCreating(null); setCreateName(''); }
+                  }}
+                  onBlur={submitCreate}
+                />
+              </div>
+            )}
+            {workers.length === 0 && creating !== 'worker' && (
+              <div className="nav-empty">No workers yet</div>
+            )}
             {workers.map(w => (
-              <div 
-                key={w.name} 
+              <div
+                key={w.name}
                 className={`nav-item ${activeView === 'workers' && activeWorker?.name === w.name ? 'active' : ''}`}
                 onClick={() => selectWorker(w.name)}
               >
@@ -593,11 +719,19 @@ Available endpoints:
                   <Cpu size={14} />
                   <span>{w.name}</span>
                 </div>
-                <Trash2 
-                  size={12} 
-                  className="add-btn" 
-                  onClick={(e) => { e.stopPropagation(); handleDeleteWorker(w.name); }} 
-                />
+                {confirmDelete === `worker:${w.name}` ? (
+                  <Check
+                    size={12}
+                    className="add-btn confirm-delete"
+                    onClick={(e) => { e.stopPropagation(); armDelete(`worker:${w.name}`, () => handleDeleteWorker(w.name)); }}
+                  />
+                ) : (
+                  <Trash2
+                    size={12}
+                    className="add-btn"
+                    onClick={(e) => { e.stopPropagation(); armDelete(`worker:${w.name}`, () => handleDeleteWorker(w.name)); }}
+                  />
+                )}
               </div>
             ))}
           </div>
@@ -616,22 +750,23 @@ Available endpoints:
       <div className="workspace">
         <div className="workspace-header">
           <div className="header-title-area">
-            {activeView === 'page' && <FileText size={20} className="accent-color" style={{ color: '#00f0ff' }} />}
-            {activeView === 'db' && <DbIcon size={20} className="accent-color" style={{ color: '#bd53ed' }} />}
-            {activeView === 'workers' && <Cpu size={20} className="accent-color" style={{ color: '#00f0ff' }} />}
-            {activeView === 'welcome' && <Sparkles size={20} className="accent-color" style={{ color: '#00f0ff' }} />}
+            {activeView === 'page' && <FileText size={18} style={{ color: 'var(--text-secondary)' }} />}
+            {activeView === 'db' && <DbIcon size={18} style={{ color: 'var(--text-secondary)' }} />}
+            {activeView === 'workers' && <Cpu size={18} style={{ color: 'var(--text-secondary)' }} />}
+            {activeView === 'welcome' && <Terminal size={18} style={{ color: 'var(--text-secondary)' }} />}
             <span className="header-title">
-              {activeView === 'page' && 'Page Workspace'}
-              {activeView === 'db' && 'Database Workspace'}
+              {activeView === 'page' && (pageTitle || 'Untitled Page')}
+              {activeView === 'db' && (dbTitle || 'Untitled Database')}
               {activeView === 'workers' && `Worker: ${activeWorker?.name}`}
               {activeView === 'welcome' && 'Welcome to Subnote'}
             </span>
           </div>
-          
+
           <div className="header-actions">
             {activeView === 'page' && (
-              <button className="cyber-btn" onClick={handleSavePage}>
-                <Save size={14} /> Save Page
+              <button className="cyber-btn" onClick={handleSavePage} disabled={saveState === 'saving'} title="Save (⌘S)">
+                {saveState === 'saved' ? <Check size={14} /> : <Save size={14} />}
+                {saveState === 'saving' ? 'Saving...' : saveState === 'saved' ? 'Saved' : 'Save Page'}
               </button>
             )}
             {activeView === 'workers' && (
@@ -644,8 +779,8 @@ Available endpoints:
                 </button>
               </>
             )}
-            <button className="cyber-btn-secondary" onClick={fetchData}>
-              Sync Server
+            <button className="cyber-btn-secondary" onClick={fetchData} title="Refresh workspace data">
+              <RefreshCw size={13} /> Refresh
             </button>
           </div>
         </div>
@@ -654,41 +789,44 @@ Available endpoints:
         <div className="canvas-body">
           {/* A. WELCOME VIEW */}
           {activeView === 'welcome' && (
-            <div className="glass-panel" style={{ padding: '40px', maxWidth: '800px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '24px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-                <div className="logo-icon" style={{ width: '48px', height: '48px', fontSize: '24px' }}>S</div>
-                <div>
-                  <h1 style={{ fontSize: '28px', fontWeight: 'bold' }}>Subnote Developer Workspace</h1>
-                  <p style={{ color: 'var(--text-secondary)', marginTop: '4px' }}>The ultimate decentralized knowledge and execution layer for Agents and Human Developers.</p>
-                </div>
+            <div className="glass-panel" style={{ padding: '48px', maxWidth: '760px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '28px' }}>
+              <div>
+                <div className="logo-icon" style={{ width: '40px', height: '40px', fontSize: '18px', marginBottom: '20px' }}>S</div>
+                <h1 style={{ fontSize: '26px', fontWeight: 600, letterSpacing: '-0.02em' }}>Subnote Developer Workspace</h1>
+                <p style={{ color: 'var(--text-secondary)', marginTop: '8px', fontSize: '14px', lineHeight: '1.6', maxWidth: '520px' }}>
+                  A knowledge base, structured database, and code execution layer designed for AI agents and the humans who direct them.
+                </p>
               </div>
 
               <hr style={{ border: '0', borderTop: '1px solid var(--border-color)' }} />
 
               <div>
-                <h3 style={{ color: 'var(--accent-cyan)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}><Sparkles size={16} /> Fast-Start Guide</h3>
-                <p style={{ color: 'var(--text-secondary)', fontSize: '14px', lineHeight: '1.6' }}>
+                <h3 style={{ fontSize: '13px', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)', marginBottom: '12px' }}>Fast-Start Guide</h3>
+                <p style={{ color: 'var(--text-secondary)', fontSize: '14px', lineHeight: '1.7' }}>
                   Subnote mirrors standard Notion concepts (Pages, Databases, and Automation) but exposes them cleanly over local APIs designed for agent parsing. You can modify pages visually using this dashboard or query them completely from the terminal CLI.
                 </p>
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
-                <div style={{ padding: '16px', background: 'rgba(0,0,0,0.2)', border: '1px solid var(--border-color)', borderRadius: '8px' }}>
-                  <h4 style={{ color: '#fff', marginBottom: '6px' }}>💻 Real Terminal Integration</h4>
-                  <p style={{ color: 'var(--text-secondary)', fontSize: '13px' }}>
-                    Install the Subnote command line tool to search pages, edit layouts, and deploy custom scripts directly from your bash shell.
+                <div style={{ padding: '20px', background: 'rgba(255,255,255,0.02)', border: '1px solid var(--border-color)', borderRadius: '8px' }}>
+                  <Terminal size={16} style={{ color: 'var(--text-secondary)', marginBottom: '10px' }} />
+                  <h4 style={{ color: 'var(--text-primary)', fontSize: '14px', fontWeight: 600, marginBottom: '6px' }}>Real Terminal Integration</h4>
+                  <p style={{ color: 'var(--text-secondary)', fontSize: '13px', lineHeight: '1.6' }}>
+                    Install the Subnote command line tool to search pages, edit layouts, and deploy custom scripts directly from your shell.
                   </p>
                 </div>
-                <div style={{ padding: '16px', background: 'rgba(0,0,0,0.2)', border: '1px solid var(--border-color)', borderRadius: '8px' }}>
-                  <h4 style={{ color: '#fff', marginBottom: '6px' }}>🤖 Custom Agent Workers</h4>
-                  <p style={{ color: 'var(--text-secondary)', fontSize: '13px' }}>
-                    Deploy lightweight JS scripts that read inputs and execute tasks like database syncs, content generation, or external API hits.
+                <div style={{ padding: '20px', background: 'rgba(255,255,255,0.02)', border: '1px solid var(--border-color)', borderRadius: '8px' }}>
+                  <Cpu size={16} style={{ color: 'var(--text-secondary)', marginBottom: '10px' }} />
+                  <h4 style={{ color: 'var(--text-primary)', fontSize: '14px', fontWeight: 600, marginBottom: '6px' }}>Custom Agent Workers</h4>
+                  <p style={{ color: 'var(--text-secondary)', fontSize: '13px', lineHeight: '1.6' }}>
+                    Deploy lightweight JS scripts that read inputs and execute tasks like database syncs, content generation, or external API calls.
                   </p>
                 </div>
               </div>
 
-              <div style={{ padding: '16px', background: 'rgba(56,189,248,0.05)', border: '1px dashed var(--accent-cyan)', borderRadius: '8px', fontSize: '13px', fontFamily: 'var(--font-mono)' }}>
-                <span style={{ color: 'var(--accent-purple)' }}>💡 Tip:</span> Select the preloaded page <b>"Welcome to Subnote 🚀"</b> in the sidebar to read about full syntax and endpoint mappings.
+              <div style={{ padding: '14px 16px', background: 'rgba(255,255,255,0.02)', border: '1px solid var(--border-color)', borderRadius: '8px', fontSize: '13px', color: 'var(--text-secondary)', lineHeight: '1.6' }}>
+                <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.08em', marginRight: '8px' }}>Tip</span>
+                Select the preloaded <b style={{ color: 'var(--text-primary)' }}>"Welcome to Subnote"</b> page in the sidebar to read about full syntax and endpoint mappings.
               </div>
             </div>
           )}
@@ -752,21 +890,33 @@ Available endpoints:
                           return (
                             <td key={col}>
                               {type === 'checkbox' ? (
-                                <button 
-                                  style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: val ? 'var(--success)' : 'var(--text-muted)' }}
+                                <button
+                                  style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: val ? 'var(--text-primary)' : 'var(--text-muted)' }}
                                   onClick={() => handleUpdateRowProperty(row.id, col, !val)}
                                 >
                                   {val ? <CheckSquare size={18} /> : <Square size={18} />}
                                 </button>
+                              ) : type === 'select' ? (
+                                <select
+                                  className="prop-select"
+                                  value={val || ''}
+                                  onChange={(e) => handleUpdateRowProperty(row.id, col, e.target.value)}
+                                >
+                                  <option value="">—</option>
+                                  <option value="Not Started">Not Started</option>
+                                  <option value="In Progress">In Progress</option>
+                                  <option value="Completed">Completed</option>
+                                  <option value="Blocked">Blocked</option>
+                                </select>
                               ) : type === 'number' ? (
-                                <input 
+                                <input
                                   type="number"
                                   className="prop-input"
                                   value={val || 0}
                                   onChange={(e) => handleUpdateRowProperty(row.id, col, Number(e.target.value))}
                                 />
                               ) : (
-                                <input 
+                                <input
                                   type="text"
                                   className="prop-input"
                                   value={val || ''}
@@ -777,30 +927,50 @@ Available endpoints:
                           );
                         })}
                         <td>
-                          <button 
-                            className="add-btn" 
-                            style={{ color: 'var(--danger)' }} 
-                            onClick={() => handleDeletePage(row.id, false)}
-                          >
-                            <Trash2 size={14} />
-                          </button>
+                          {confirmDelete === `row:${row.id}` ? (
+                            <button
+                              className="add-btn confirm-delete"
+                              onClick={() => armDelete(`row:${row.id}`, () => handleDeletePage(row.id, false))}
+                            >
+                              <Check size={14} />
+                            </button>
+                          ) : (
+                            <button
+                              className="add-btn"
+                              onClick={() => armDelete(`row:${row.id}`, () => handleDeletePage(row.id, false))}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ))}
                     
                     {/* Add row controller */}
-                    <tr style={{ background: 'rgba(56, 189, 248, 0.02)' }}>
+                    <tr className="add-row">
                       {Object.keys(dbProps).map(col => {
                         const type = dbProps[col].type;
                         return (
                           <td key={col}>
                             {type === 'checkbox' ? (
-                              <button 
-                                style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: newRowProps[col] ? 'var(--success)' : 'var(--text-muted)' }}
+                              <button
+                                style={{ background: 'transparent', border: 'none', cursor: 'pointer', color: newRowProps[col] ? 'var(--text-primary)' : 'var(--text-muted)' }}
                                 onClick={() => setNewRowProps(prev => ({ ...prev, [col]: !prev[col] }))}
                               >
                                 {newRowProps[col] ? <CheckSquare size={18} /> : <Square size={18} />}
                               </button>
+                            ) : type === 'select' ? (
+                              <select
+                                className="prop-select"
+                                value={newRowProps[col] || ''}
+                                onChange={(e) => setNewRowProps(prev => ({ ...prev, [col]: e.target.value }))}
+                              >
+                                <option value="">—</option>
+                                <option value="Not Started">Not Started</option>
+                                <option value="In Progress">In Progress</option>
+                                <option value="Completed">Completed</option>
+                                <option value="Blocked">Blocked</option>
+                              </select>
                             ) : type === 'number' ? (
                               <input 
                                 type="number"
@@ -841,12 +1011,17 @@ Available endpoints:
               <div className="workers-sidebar">
                 <div className="glass-panel" style={{ padding: '16px' }}>
                   <h3 style={{ fontSize: '15px', color: '#fff', marginBottom: '12px' }}>Input Arguments Payload</h3>
-                  <textarea 
-                    className="worker-code-textarea" 
+                  <textarea
+                    className={`worker-code-textarea ${payloadError ? 'input-error' : ''}`}
                     style={{ height: '120px', fontSize: '12px' }}
                     value={workerPayload}
-                    onChange={(e) => setWorkerPayload(e.target.value)}
+                    onChange={(e) => { setWorkerPayload(e.target.value); setPayloadError(false); }}
                   />
+                  {payloadError && (
+                    <div style={{ fontSize: '11px', color: 'var(--danger)', marginTop: '6px' }}>
+                      Invalid JSON — fix the payload before running.
+                    </div>
+                  )}
                   <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '8px' }}>
                     Supplied payload is parsed as JSON and injected in <code>process.env.SUBNOTE_PAYLOAD</code> inside the worker code.
                   </div>
@@ -858,8 +1033,8 @@ Available endpoints:
                     <b>Worker ID:</b> {activeWorker.name}<br/>
                     <b>Registered:</b> {new Date(activeWorker.createdAt).toLocaleString()}
                   </div>
-                  <button className="cyber-btn-danger" style={{ padding: '8px 12px', justifyContent: 'center' }} onClick={() => handleDeleteWorker(activeWorker.name)}>
-                    <Trash2 size={13} /> Delete Worker
+                  <button className="cyber-btn-danger" style={{ padding: '8px 12px', justifyContent: 'center' }} onClick={() => armDelete(`worker:${activeWorker.name}`, () => handleDeleteWorker(activeWorker.name))}>
+                    {confirmDelete === `worker:${activeWorker.name}` ? <><Check size={13} /> Click again to confirm</> : <><Trash2 size={13} /> Delete Worker</>}
                   </button>
                 </div>
               </div>
@@ -903,18 +1078,18 @@ Available endpoints:
 
         {/* 3. INTERACTIVE TERMINAL EMULATOR */}
         <div className="glass-panel console-panel">
-          <div className="pane-header" style={{ borderBottom: '1px solid rgba(56, 189, 248, 0.1)' }}>
+          <div className="pane-header">
             <Terminal size={14} /> Interactive Subnote Sandbox Console
           </div>
-          
+
           <div className="console-output">
             {consoleLogs.map((log, index) => (
-              <div 
-                key={index} 
-                style={{ 
-                  marginBottom: '4px', 
+              <div
+                key={index}
+                style={{
+                  marginBottom: '4px',
                   whiteSpace: 'pre-wrap',
-                  color: log.startsWith('$') ? 'var(--accent-cyan)' : log.startsWith('[success]') ? 'var(--success)' : log.startsWith('[error]') ? 'var(--danger)' : 'var(--text-secondary)'
+                  color: log.startsWith('$') ? 'var(--text-primary)' : log.startsWith('[success]') ? 'var(--success)' : log.startsWith('[error]') ? 'var(--danger)' : 'var(--text-secondary)'
                 }}
               >
                 {log}

@@ -29,7 +29,7 @@ export class WorkerRunner {
       fs.mkdirSync(tempDir, { recursive: true });
     }
 
-    const tempFileName = `worker_${workerName}_${crypto.randomBytes(4).toString('hex')}.js`;
+    const tempFileName = `worker_${workerName}_${crypto.randomBytes(4).toString('hex')}.mjs`;
     const tempFilePath = path.join(tempDir, tempFileName);
 
     // Save worker code to temporary file

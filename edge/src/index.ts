@@ -8,6 +8,17 @@ interface Env {
   ASSETS: {
     fetch: typeof fetch;
   };
+  LOADER?: {
+    load(code: {
+      compatibilityDate: string;
+      mainModule: string;
+      modules: Record<string, string>;
+    }): {
+      getEntrypoint(): {
+        fetch(request: Request): Promise<Response>;
+      };
+    };
+  };
 }
 
 const app = new Hono<{ Bindings: Env }>();
@@ -80,7 +91,7 @@ app.post('/api/v1/pages', async (c) => {
     }
     const db = new DatabaseManager(c.env.DB);
     const page = await db.createPage({ title, content, properties, parentId, isDatabase, databaseId });
-    return c.json(page, 210); // Replicating the custom 210 creation status code
+    return c.json(page, 201);
   } catch (err: any) {
     return c.json({ error: err.message }, 500);
   }
@@ -149,7 +160,7 @@ app.post('/api/v1/databases', async (c) => {
     }
     const db = new DatabaseManager(c.env.DB);
     const database = await db.createDatabase({ title, properties, parentPageId });
-    return c.json(database, 210); // Replicating the custom 210 creation status code
+    return c.json(database, 201);
   } catch (err: any) {
     return c.json({ error: err.message }, 500);
   }
@@ -238,7 +249,7 @@ app.post('/api/v1/workers/:name/run', async (c) => {
     const name = c.req.param('name');
     const body = await c.req.json().catch(() => ({}));
     const db = new DatabaseManager(c.env.DB);
-    const runner = new WorkerRunner(db);
+    const runner = new WorkerRunner(db, c.env.LOADER);
     const result = await runner.run(name, body);
     return c.json(result);
   } catch (err: any) {

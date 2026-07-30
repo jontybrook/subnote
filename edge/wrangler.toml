@@ -1,5 +1,6 @@
 name = "subnote-edge"
 main = "src/index.ts"
+account_id = "3060bdb7b31f764cf389b3684cdd786c"
 compatibility_date = "2026-05-20"
 
 workers_dev = true
@@ -7,6 +8,9 @@ workers_dev = true
 [assets]
 directory = "../web/dist"
 binding = "ASSETS"
+
+[[worker_loaders]]
+binding = "LOADER"
 
 [[d1_databases]]
 binding = "DB"
